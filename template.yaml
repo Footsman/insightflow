@@ -1,0 +1,176 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  InsightFlow webhook ingestion. Public HTTPS endpoints for Close and
+  Calendly, each verifying the sender's signature and landing the raw
+  payload in the Bronze layer. Enrichment, the delay queue and the
+  Slack alert are deployed separately, off the back of these objects.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+    Description: Suffixes resource names so dev and prod never collide.
+
+  AllowUnverified:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >
+      Accept deliveries when no signing key exists yet. Required during
+      handover, because the keys only exist once the SME has created the
+      subscriptions. Set to false as soon as both secrets are populated.
+
+Globals:
+  Function:
+    Runtime: python3.13
+    Timeout: 10
+    MemorySize: 256
+    Tracing: Active
+    Architectures: [x86_64]
+    Environment:
+      Variables:
+        BRONZE_BUCKET: !Ref BronzeBucket
+        ALLOW_UNVERIFIED: !Ref AllowUnverified
+        POWERTOOLS_SERVICE_NAME: insightflow
+
+Resources:
+
+  BronzeBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "insightflow-lake-${AWS::AccountId}-${AWS::Region}-${EnvironmentName}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-incomplete-uploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+
+  # Throttling is the blast-radius control on a public endpoint. The
+  # limits are generous for real traffic and low enough that a flood
+  # cannot run up a bill before anyone notices.
+  WebhookApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref EnvironmentName
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+      FailOnWarnings: true
+
+  CrmReceiverFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "insightflow-crm-receiver-${EnvironmentName}"
+      CodeUri: src/
+      Handler: crm_receiver.app.handler
+      Description: Verifies and lands Close webhook deliveries in Bronze.
+      Environment:
+        Variables:
+          CLOSE_SECRET_ID: !Sub "insightflow/${EnvironmentName}/close-signing-key"
+          CRM_PREFIX: bronze/crm/events
+      Policies:
+        - S3WritePolicy:
+            BucketName: !Ref BronzeBucket
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:insightflow/${EnvironmentName}/*"
+      Events:
+        Webhook:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WebhookApi
+            Path: /crm
+            Method: POST
+
+  CalendlyReceiverFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "insightflow-calendly-receiver-${EnvironmentName}"
+      CodeUri: src/
+      Handler: calendly_receiver.app.handler
+      Description: Verifies and lands Calendly webhook deliveries in Bronze.
+      Environment:
+        Variables:
+          CALENDLY_SECRET_ID: !Sub "insightflow/${EnvironmentName}/calendly-signing-key"
+          CALENDLY_PREFIX: bronze/calendly/events
+      Policies:
+        - S3WritePolicy:
+            BucketName: !Ref BronzeBucket
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:insightflow/${EnvironmentName}/*"
+      Events:
+        Webhook:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WebhookApi
+            Path: /calendly
+            Method: POST
+
+  CrmReceiverErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "insightflow-crm-receiver-errors-${EnvironmentName}"
+      AlarmDescription: The Close receiver is failing; deliveries may be being lost.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CrmReceiverFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  CalendlyReceiverErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "insightflow-calendly-receiver-errors-${EnvironmentName}"
+      AlarmDescription: The Calendly receiver is failing; deliveries may be being lost.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref CalendlyReceiverFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+Outputs:
+  CrmWebhookUrl:
+    Description: Send this to the SME for the Close webhook subscription.
+    Value: !Sub "https://${WebhookApi}.execute-api.${AWS::Region}.amazonaws.com/${EnvironmentName}/crm"
+
+  CalendlyWebhookUrl:
+    Description: Send this to the SME for the Calendly webhook subscription.
+    Value: !Sub "https://${WebhookApi}.execute-api.${AWS::Region}.amazonaws.com/${EnvironmentName}/calendly"
+
+  BronzeBucketName:
+    Description: Where raw deliveries land.
+    Value: !Ref BronzeBucket

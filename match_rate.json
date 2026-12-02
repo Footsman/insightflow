@@ -1,0 +1,27 @@
+{
+  "measured_at": "2026-11-23T21:18:43.457324+00:00",
+  "viewer_coverage": 0.0,
+  "account_visitor_coverage": null,
+  "session_coverage": 0.0,
+  "threshold": 0.2,
+  "verdict": "not viable",
+  "visitors": null,
+  "events": {
+    "total": 1232,
+    "with_email": 0,
+    "per_media": {
+      "8hunphufxp": {
+        "total": 906,
+        "with_email": 0
+      },
+      "9k4tbcdfg0": {
+        "total": 326,
+        "with_email": 0
+      }
+    },
+    "viewers": {
+      "total": 1159,
+      "with_email": 0
+    }
+  }
+}

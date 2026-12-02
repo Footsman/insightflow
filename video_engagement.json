@@ -1,0 +1,185 @@
+{
+  "overall": {
+    "sessions": 1232,
+    "distinct_viewers": 1159,
+    "repeat_viewers": 62,
+    "median_percent_viewed": 0.0126,
+    "mean_percent_viewed": 0.1675,
+    "buckets": {
+      "under 10%": 792,
+      "did not play": 78,
+      "25 to 50%": 67,
+      "10 to 25%": 120,
+      "75% or more": 130,
+      "50 to 75%": 45
+    },
+    "top_embeds": [
+      [
+        "https://dataengineerinterviews.com/",
+        866
+      ],
+      [
+        "(unknown)",
+        217
+      ],
+      [
+        "https://www.datacareeraccelerator.com/",
+        50
+      ],
+      [
+        "https://dataengineerinterviews.com/optin-623050241735843056178",
+        9
+      ],
+      [
+        "https://dataengineerinterviews.com/optin-623050241723578115562",
+        2
+      ]
+    ],
+    "top_countries": [
+      [
+        "US",
+        1135
+      ],
+      [
+        "CA",
+        42
+      ],
+      [
+        "IN",
+        10
+      ],
+      [
+        "GB",
+        6
+      ],
+      [
+        "NG",
+        5
+      ]
+    ],
+    "mobile_share": 0.806
+  },
+  "per_media": {
+    "8hunphufxp": {
+      "sessions": 906,
+      "distinct_viewers": 880,
+      "repeat_viewers": 21,
+      "median_percent_viewed": 0.0065,
+      "mean_percent_viewed": 0.1352,
+      "buckets": {
+        "under 10%": 644,
+        "did not play": 49,
+        "25 to 50%": 39,
+        "10 to 25%": 72,
+        "75% or more": 75,
+        "50 to 75%": 27
+      },
+      "top_embeds": [
+        [
+          "https://dataengineerinterviews.com/",
+          691
+        ],
+        [
+          "(unknown)",
+          137
+        ],
+        [
+          "https://www.datacareeraccelerator.com/",
+          50
+        ],
+        [
+          "https://dataengineerinterviews.com/optin-623050241723578115562",
+          2
+        ],
+        [
+          "https://chrisgarzon19.wistia.com/s/hoyiah8g8mdcbb0",
+          1
+        ]
+      ],
+      "top_countries": [
+        [
+          "US",
+          834
+        ],
+        [
+          "CA",
+          35
+        ],
+        [
+          "IN",
+          9
+        ],
+        [
+          "NG",
+          5
+        ],
+        [
+          "GB",
+          5
+        ]
+      ],
+      "mobile_share": 0.8642
+    },
+    "9k4tbcdfg0": {
+      "sessions": 326,
+      "distinct_viewers": 281,
+      "repeat_viewers": 40,
+      "median_percent_viewed": 0.0785,
+      "mean_percent_viewed": 0.2574,
+      "buckets": {
+        "did not play": 29,
+        "75% or more": 55,
+        "10 to 25%": 48,
+        "25 to 50%": 28,
+        "50 to 75%": 18,
+        "under 10%": 148
+      },
+      "top_embeds": [
+        [
+          "https://dataengineerinterviews.com/",
+          175
+        ],
+        [
+          "(unknown)",
+          80
+        ],
+        [
+          "https://dataengineerinterviews.com/optin-623050241735843056178",
+          9
+        ],
+        [
+          "https://dataengineerinterviews.com/optin-623050241735843056178?fbc_id=120214753121440165&fbclid=IwZXh0bgNhZW0BMABhZGlkAasWrm94EFUBHeW_IrjCRD9Yw6SscVW4HrNpXwfDc0ifjlFLwM0H4qodUdQmY5wcQttw6g_aem_70916UOYb1G8kqGPD5QxaA&h_ad_id=120214753121430165&utm_source=meta",
+          2
+        ],
+        [
+          "https://dataengineerinterviews.com/optin-623050241735843056178?fbc_id=120214753121440165&fbclid=IwY2xjawHq8W1leHRuA2FlbQEwAGFkaWQBqxaub9e8hQEd4UcFWxWJBplSHCIFvlfH1_FdhyvCXd5mItSNsZ1ehpFWTCrEBhHiskGW_aem_EOnz3yTp1Feo-b_6ZqvsJA&h_ad_id=120214753121430165&utm_source=meta",
+          1
+        ]
+      ],
+      "top_countries": [
+        [
+          "US",
+          301
+        ],
+        [
+          "CA",
+          7
+        ],
+        [
+          "MX",
+          4
+        ],
+        [
+          "TW",
+          3
+        ],
+        [
+          "MU",
+          3
+        ]
+      ],
+      "mobile_share": 0.6442
+    }
+  },
+  "measured_at": "2026-11-23T21:48:36.564232+00:00"
+}

@@ -1,0 +1,2 @@
+# boto3 and botocore are provided by the Lambda python3.12 runtime.
+# Add only genuine third-party dependencies here.

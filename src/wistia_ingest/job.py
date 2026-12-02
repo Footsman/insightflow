@@ -1,8 +1,16 @@
-"""Pull Wistia viewing sessions into Bronze.
+"""Pull Wistia media metadata, daily engagement stats and viewing sessions into Bronze.
 
-Runs as a Glue Python Shell job. One JSON object per viewing session,
-named for its event_key, partitioned by the date the session happened
-rather than the date this job ran.
+Runs as a Glue Python Shell job. Three datasets, one Bronze prefix each,
+covering the brief's three Wistia extraction requirements:
+
+  medias             media metadata   (title, hashed_id, created_at, duration)
+  media_stats_daily  engagement       (plays, play rate, watch time, per day)
+  events             visitor-level    (IP, engagement events, per session)
+
+Keying follows the ad-spend pattern for the two pulled datasets: the dt=
+partition is the day this job ran, and the business date lives inside the
+record. Both keys are fully determined by the job's own inputs, so a
+re-run overwrites itself rather than accumulating duplicates.
 """
 
 import datetime as dt
@@ -54,7 +62,8 @@ def api_token(secret_id):
 
 def fetch(path, params, token):
     """One GET, retrying on 429 and transient network failures."""
-    url = f"{BASE_URL}/{path}?{urllib.parse.urlencode(params)}"
+    query = urllib.parse.urlencode(params) if params else ""
+    url = f"{BASE_URL}/{path}?{query}" if query else f"{BASE_URL}/{path}"
     request = urllib.request.Request(
         url, headers={"Authorization": f"Bearer {token}"}
     )
@@ -101,34 +110,119 @@ def window(args, today=None):
     return (end - dt.timedelta(days=days - 1)).isoformat(), end.isoformat()
 
 
-def store(bucket, prefix, event):
-    """Write one event to Bronze, keyed by its own event_key."""
+def log_shape(label, payload):
+    """Log a payload's top-level field names once, so Silver can be built from fact.
+
+    The Wistia docs do not publish response schemas, so the field list is
+    discovered from the data rather than assumed. Cheap, and it means the
+    Silver DDL is written against what actually arrived.
+    """
+    if isinstance(payload, dict):
+        LOG.info("%s fields: %s", label, ", ".join(sorted(payload)))
+    elif isinstance(payload, list) and payload and isinstance(payload[0], dict):
+        LOG.info(
+            "%s is a list of %d; first item fields: %s",
+            label, len(payload), ", ".join(sorted(payload[0])),
+        )
+    else:
+        LOG.info("%s is %s", label, type(payload).__name__)
+
+
+def store_object(bucket, key, payload):
+    """Write one JSON object to Bronze."""
+    _s3.put_object(
+        Bucket=bucket,
+        Key=key,
+        Body=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
+        ContentType="application/json",
+    )
+
+
+def store_lines(bucket, key, rows):
+    """Write a list of objects as JSON Lines, one object per line.
+
+    Bronze tables read one JSON document per line, so a pretty-printed or
+    multi-line array would be parsed as fragments. Returns how many landed.
+    """
+    if not rows:
+        return 0
+    payload = "\n".join(json.dumps(r, separators=(",", ":")) for r in rows)
+    _s3.put_object(
+        Bucket=bucket,
+        Key=key,
+        Body=payload.encode("utf-8"),
+        ContentType="application/x-ndjson",
+    )
+    return len(rows)
+
+
+def store_event(bucket, prefix, event):
+    """Write one viewing session to Bronze, keyed by its own event_key."""
     event_key = event.get("event_key")
     day = (event.get("received_at") or "")[:10]
     if not event_key or not day:
         LOG.warning("event missing event_key or received_at; skipping")
         return False
-    _s3.put_object(
-        Bucket=bucket,
-        Key=f"{prefix}/dt={day}/{event_key}.json",
-        Body=json.dumps(event).encode("utf-8"),
-        ContentType="application/json",
-    )
+    store_object(bucket, f"{prefix}/dt={day}/{event_key}.json", event)
     return True
+
+
+def pull_media_metadata(bucket, prefix, media_id, run_day, token, first):
+    """Medias#show: title, hashed_id, created_at, duration and friends."""
+    media = fetch(f"medias/{media_id}.json", {}, token)
+    if first:
+        log_shape("medias", media)
+    if not isinstance(media, dict):
+        LOG.warning("medias/%s did not return an object; skipping", media_id)
+        return 0
+    store_object(bucket, f"{prefix}/dt={run_day}/{media_id}.json", media)
+    return 1
+
+
+def pull_media_stats(bucket, prefix, media_id, run_day, start_date, end_date,
+                     token, first):
+    """Media stats by date: plays, play rate, watch time, one row per day."""
+    rows = fetch(
+        f"stats/medias/{media_id}/by_date.json",
+        {"start_date": start_date, "end_date": end_date},
+        token,
+    )
+    if first:
+        log_shape("stats/medias/by_date", rows)
+    if isinstance(rows, dict):
+        rows = [rows]
+    if not isinstance(rows, list):
+        LOG.warning("by_date for %s returned %s; skipping", media_id, type(rows).__name__)
+        return 0
+    tagged = [dict(r, media_id=media_id) for r in rows if isinstance(r, dict)]
+    return store_lines(bucket, f"{prefix}/dt={run_day}/{media_id}.json", tagged)
 
 
 def main():
     args = job_args(sys.argv)
     bucket = args["bronze_bucket"]
-    prefix = args.get("bronze_prefix", "bronze/wistia/events")
+    events_prefix = args.get("bronze_prefix", "bronze/wistia/events")
+    media_prefix = args.get("media_prefix", "bronze/wistia/medias")
+    stats_prefix = args.get("stats_prefix", "bronze/wistia/media_stats_daily")
     media_ids = [m.strip() for m in args["media_ids"].split(",") if m.strip()]
     start_date, end_date = window(args)
     token = api_token(args["secret_id"])
+    run_day = dt.datetime.now(dt.timezone.utc).date().isoformat()
 
     LOG.info("window %s to %s across %d media", start_date, end_date, len(media_ids))
 
-    total = stored = 0
-    for media_id in media_ids:
+    medias = stat_rows = total = stored = 0
+    for n, media_id in enumerate(media_ids):
+        first = n == 0
+
+        medias += pull_media_metadata(
+            bucket, media_prefix, media_id, run_day, token, first
+        )
+        stat_rows += pull_media_stats(
+            bucket, stats_prefix, media_id, run_day, start_date, end_date,
+            token, first,
+        )
+
         count = 0
         for event in paginate(
             "stats/events.json",
@@ -137,13 +231,20 @@ def main():
         ):
             total += 1
             count += 1
-            if store(bucket, prefix, event):
+            if first and count == 1:
+                log_shape("stats/events", event)
+            if store_event(bucket, events_prefix, event):
                 stored += 1
         LOG.info("media %s: %d events", media_id, count)
 
-    LOG.info("fetched %d events, stored %d", total, stored)
+    LOG.info(
+        "medias %d, daily stat rows %d, events fetched %d stored %d",
+        medias, stat_rows, total, stored,
+    )
     if total and not stored:
         raise RuntimeError("fetched events but stored none")
+    if not medias:
+        raise RuntimeError("no media metadata stored")
 
 
 if __name__ == "__main__":

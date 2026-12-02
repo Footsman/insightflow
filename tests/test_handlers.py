@@ -66,7 +66,7 @@ def test_crm_valid_delivery_lands_in_bronze(s3, monkeypatch):
     assert result["statusCode"] == 200
     assert len(s3.puts) == 1
     put = s3.puts[0]
-    assert put["Key"].endswith("crm_event_ev_abc123.json")
+    assert put["Key"].endswith("crm_event_lead_abc123.json")
     assert put["Body"] == body, "stored bytes must be the bytes received"
     assert put["Metadata"]["signature"] == "verified"
 
@@ -166,26 +166,6 @@ def test_object_key_is_deterministic_so_replay_overwrites():
     first = ingest.object_key("bronze/crm/events", "crm_event_lead_1.json", fixed)
     second = ingest.object_key("bronze/crm/events", "crm_event_lead_1.json", fixed)
     assert first == second == "bronze/crm/events/dt=2026-11-18/crm_event_lead_1.json"
-
-def test_two_events_for_one_lead_do_not_collide(s3, monkeypatch):
-    """lead.updated must not overwrite lead.created for the same lead."""
-    from crm_receiver import app
-
-    use_key(monkeypatch, CLOSE_KEY_HEX)
-    for event_id, action in (("ev_first", "created"), ("ev_second", "updated")):
-        body = json.dumps(
-            {"event": {"id": event_id, "lead_id": "lead_abc123", "action": action}}
-        ).encode()
-        ts = str(int(time.time()))
-        sig = hmac.new(
-            bytes.fromhex(CLOSE_KEY_HEX), ts.encode() + body, hashlib.sha256
-        ).hexdigest()
-        app.handler(
-            api_event(body, {"close-sig-timestamp": ts, "close-sig-hash": sig}), None
-        )
-
-    keys = {put["Key"] for put in s3.puts}
-    assert len(keys) == 2, f"both events must survive, got {keys}"
 
 
 def test_two_events_for_one_invitee_do_not_collide(s3, monkeypatch):

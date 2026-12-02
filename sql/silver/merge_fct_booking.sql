@@ -26,7 +26,10 @@ USING (
         json_extract_scalar(line, '$.payload.scheduled_event.location.join_url')  AS join_url,
         json_extract_scalar(line, '$.payload.tracking.utm_source')                AS utm_source,
         json_extract_scalar(line, '$.payload.cancellation.canceled_by')           AS canceled_by,
-        json_extract_scalar(line, '$.payload.cancellation.canceler_type')         AS canceler_type
+        json_extract_scalar(line, '$.payload.cancellation.canceler_type')         AS canceler_type,
+        json_extract_scalar(line, '$.payload.scheduled_event.event_memberships[0].user')       AS host_user_uri,
+        json_extract_scalar(line, '$.payload.scheduled_event.event_memberships[0].user_name')  AS host_name,
+        json_extract_scalar(line, '$.payload.scheduled_event.event_memberships[0].user_email') AS host_email
       FROM insightflow.bronze_calendly
       WHERE json_extract_scalar(line, '$._canary') IS NULL
     ) p
@@ -53,15 +56,18 @@ WHEN MATCHED AND s.event_at > t.event_at THEN UPDATE SET
   join_url          = s.join_url,
   utm_source        = s.utm_source,
   canceled_by       = s.canceled_by,
-  canceler_type     = s.canceler_type
+  canceler_type     = s.canceler_type,
+  host_user_uri     = s.host_user_uri,
+  host_name         = s.host_name,
+  host_email        = s.host_email
 WHEN NOT MATCHED THEN INSERT (
   invitee_uuid, event_action, event_at, booked_at, scheduled_start, scheduled_end,
   event_type_uuid, event_type_name, is_sales_call, booking_page_kind, closer_name,
   invitee_status, invitee_email, invitee_name, invitee_timezone, join_url,
-  utm_source, canceled_by, canceler_type
+  utm_source, canceled_by, canceler_type, host_user_uri, host_name, host_email
 ) VALUES (
   s.invitee_uuid, s.event_action, s.event_at, s.booked_at, s.scheduled_start, s.scheduled_end,
   s.event_type_uuid, s.event_type_name, s.is_sales_call, s.booking_page_kind, s.closer_name,
   s.invitee_status, s.invitee_email, s.invitee_name, s.invitee_timezone, s.join_url,
-  s.utm_source, s.canceled_by, s.canceler_type
+  s.utm_source, s.canceled_by, s.canceler_type, s.host_user_uri, s.host_name, s.host_email
 )

@@ -17,7 +17,10 @@ CREATE TABLE insightflow.silver_fct_booking (
   join_url string,
   utm_source string,
   canceled_by string,
-  canceler_type string)
+  canceler_type string,
+  host_user_uri string,
+  host_name string,
+  host_email string)
 PARTITIONED BY (month(`booked_at`))
 LOCATION 's3://insightflow-lake-069318857278-us-west-1-dev/silver/fct_booking'
 TBLPROPERTIES (

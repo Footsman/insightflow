@@ -20,13 +20,14 @@ SECRET_ID = os.environ.get("CLOSE_SECRET_ID", "")
 PREFIX = os.environ.get("CRM_PREFIX", "bronze/crm/events")
 
 
-def _event_id(body: bytes) -> str | None:
-    """Pull the event id out of the payload for the object name.
+def _lead_id(body: bytes) -> str | None:
+    """Pull the lead id out of the payload for the object name.
 
-    The event id, not the lead id. One lead emits many events, so naming
-    the object after the lead lets a later event overwrite an earlier one.
-    Falling back to the lead id would reintroduce that collision, so an
-    unreadable id gets a generated name instead.
+    The brief specifies crm_event_{lead_id}.json, so the lead id is the
+    name. One lead can emit several events, so a later event overwrites
+    an earlier one for the same lead on the same UTC day. That is a known
+    limitation of the specified convention, and it is inert while every
+    event arriving is `created`.
     """
     try:
         parsed = json.loads(body)
@@ -34,7 +35,7 @@ def _event_id(body: bytes) -> str | None:
         LOG.warning("payload did not parse as JSON; storing under a generated name")
         return None
 
-    return (parsed.get("event") or {}).get("id")
+    return (parsed.get("event") or {}).get("lead_id")
 
 
 def handler(event, _context):
@@ -60,7 +61,7 @@ def handler(event, _context):
     else:
         return ingest.unauthorized("close: no signing key configured")
 
-    name = f"crm_event_{ingest.safe_name(_event_id(body), 'unknown')}.json"
+    name = f"crm_event_{ingest.safe_name(_lead_id(body), 'unknown')}.json"
     ingest.put_raw(ingest.object_key(PREFIX, name), body, verified)
 
     return ingest.ok()

@@ -3,8 +3,9 @@ Transform: AWS::Serverless-2016-10-31
 Description: >
   InsightFlow webhook ingestion. Public HTTPS endpoints for Close and
   Calendly, each verifying the sender's signature and landing the raw
-  payload in the Bronze layer. Enrichment, the delay queue and the
-  Slack alert are deployed separately, off the back of these objects.
+  payload in the Bronze layer. A Bronze CRM write then fans out through
+  a ten-minute delay queue to the enricher, which merges the lead owner
+  lookup and alerts the team.
 
 Parameters:
   EnvironmentName:
@@ -21,6 +22,17 @@ Parameters:
       Accept deliveries when no signing key exists yet. Required during
       handover, because the keys only exist once the SME has created the
       subscriptions. Set to false as soon as both secrets are populated.
+
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: >
+      Address that receives the new-lead alerts. AWS sends a confirmation
+      link that must be clicked before anything arrives. Leave blank to
+      deploy the topic without a subscriber.
+
+Conditions:
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
 
 Globals:
   Function:
@@ -41,6 +53,7 @@ Resources:
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
+    DependsOn: CrmEventQueuePolicy
     Properties:
       BucketName: !Sub "insightflow-lake-${AWS::AccountId}-${AWS::Region}-${EnvironmentName}"
       BucketEncryption:
@@ -61,6 +74,74 @@ Resources:
             Status: Enabled
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 7
+      NotificationConfiguration:
+        QueueConfigurations:
+          - Event: s3:ObjectCreated:*
+            Queue: !GetAtt CrmEventQueue.Arn
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: bronze/crm/events/
+                  - Name: suffix
+                    Value: .json
+
+  # The ten-minute delay the brief requires, applied at the queue rather
+  # than in code: nothing is even visible to a consumer until it expires,
+  # so the wait cannot be skipped by a retry or a redeploy.
+  CrmEventQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "insightflow-crm-enrich-${EnvironmentName}"
+      DelaySeconds: 600
+      VisibilityTimeout: 180
+      MessageRetentionPeriod: 345600
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt CrmEventDlq.Arn
+        maxReceiveCount: 3
+
+  CrmEventDlq:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "insightflow-crm-enrich-dlq-${EnvironmentName}"
+      MessageRetentionPeriod: 1209600
+
+  # The source ARN is spelled out rather than read off the bucket. Using
+  # !GetAtt BronzeBucket.Arn here would make the bucket depend on the
+  # policy and the policy depend on the bucket, which CloudFormation
+  # rejects as circular.
+  CrmEventQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref CrmEventQueue
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: s3.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt CrmEventQueue.Arn
+            Condition:
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:s3:::insightflow-lake-${AWS::AccountId}-${AWS::Region}-${EnvironmentName}"
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  LeadAlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "insightflow-lead-alerts-${EnvironmentName}"
+      DisplayName: InsightFlow
+
+  LeadAlertSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref LeadAlertTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
 
   # Throttling is the blast-radius control on a public endpoint. The
   # limits are generous for real traffic and low enough that a flood
@@ -128,6 +209,56 @@ Resources:
             Path: /calendly
             Method: POST
 
+  CrmEnricherFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "insightflow-crm-enricher-${EnvironmentName}"
+      CodeUri: src/
+      Handler: crm_enricher.app.handler
+      Timeout: 30
+      Description: Merges the lead owner lookup into the lead and alerts the team.
+      Environment:
+        Variables:
+          ENRICHED_PREFIX: enriched/crm/leads
+          LOOKUP_BASE: https://dea-lead-owner.s3.us-east-1.amazonaws.com
+          ALERT_TOPIC_ARN: !Ref LeadAlertTopic
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Sub "insightflow-lake-${AWS::AccountId}-${AWS::Region}-${EnvironmentName}"
+        - S3WritePolicy:
+            BucketName: !Sub "insightflow-lake-${AWS::AccountId}-${AWS::Region}-${EnvironmentName}"
+        - SQSPollerPolicy:
+            QueueName: !GetAtt CrmEventQueue.QueueName
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt LeadAlertTopic.TopicName
+      Events:
+        Queue:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt CrmEventQueue.Arn
+            BatchSize: 10
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+
+  CrmEnrichDlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "insightflow-crm-enrich-dlq-${EnvironmentName}"
+      AlarmDescription: Enrichment is failing; messages have landed in the dead-letter queue.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt CrmEventDlq.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref LeadAlertTopic
+
   CrmReceiverErrorAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -174,3 +305,11 @@ Outputs:
   BronzeBucketName:
     Description: Where raw deliveries land.
     Value: !Ref BronzeBucket
+
+  LeadAlertTopicArn:
+    Description: Subscribe more addresses here, or point a Slack relay at it.
+    Value: !Ref LeadAlertTopic
+
+  CrmEnrichQueueUrl:
+    Description: The ten-minute delay queue feeding the enricher.
+    Value: !Ref CrmEventQueue

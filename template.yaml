@@ -222,6 +222,9 @@ Resources:
           ENRICHED_PREFIX: enriched/crm/leads
           LOOKUP_BASE: https://dea-lead-owner.s3.us-east-1.amazonaws.com
           ALERT_TOPIC_ARN: !Ref LeadAlertTopic
+          RETRY_QUEUE_URL: !Ref CrmEventQueue
+          MAX_ATTEMPTS: "6"
+          RETRY_DELAY_SECONDS: "120"
       Policies:
         - S3ReadPolicy:
             BucketName: !Sub "insightflow-lake-${AWS::AccountId}-${AWS::Region}-${EnvironmentName}"
@@ -231,6 +234,8 @@ Resources:
             QueueName: !GetAtt CrmEventQueue.QueueName
         - SNSPublishMessagePolicy:
             TopicName: !GetAtt LeadAlertTopic.TopicName
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt CrmEventQueue.QueueName
       Events:
         Queue:
           Type: SQS
